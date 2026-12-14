@@ -1,15 +1,16 @@
 import SwiftUI
+import UIKit
 
 private enum CoffeeTheme {
     static let background = Color.black
     static let panel = Color(red: 0.105, green: 0.105, blue: 0.115)
-    static let accent = Color(red: 0.72, green: 0.55, blue: 0.36)
     static let muted = Color.white.opacity(0.58)
     static let terminal = Color(red: 0.78, green: 0.80, blue: 0.78)
 }
 
 struct ContentView: View {
     @State private var sessionStarted = false
+    @State private var checksCompleted = false
     @State private var logLines = [
         "BADSNOW_QUERY • private research build",
         "iOS security research workspace",
@@ -24,22 +25,21 @@ struct ContentView: View {
             CoffeeTheme.background.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 0) {
                 header
-                Text(sessionStarted ? "Session active" : "Starting...")
+                Text(sessionStarted ? (checksCompleted ? "Checks completed" : "Session active") : "Ready")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.9))
                     .padding(.top, 22)
                     .padding(.bottom, 14)
 
                 Button(action: startSession) {
-                    Text(sessionStarted ? "Session started" : "Start")
+                    Text(sessionStarted ? "Run again" : "Start safe checks")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(sessionStarted ? CoffeeTheme.muted : .white)
+                        .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 54)
                         .background(CoffeeTheme.panel, in: RoundedRectangle(cornerRadius: 13))
                 }
                 .buttonStyle(.plain)
-                .disabled(sessionStarted)
 
                 console
                     .padding(.top, 16)
@@ -47,9 +47,9 @@ struct ContentView: View {
                 Spacer(minLength: 18)
 
                 HStack {
-                    Label("iPhone 12", systemImage: "iphone")
+                    Label(UIDevice.current.model, systemImage: "iphone")
                     Spacer()
-                    Text("iOS 27.0 • V1.0")
+                    Text("iOS \(UIDevice.current.systemVersion) • V1.1")
                 }
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundStyle(CoffeeTheme.muted)
@@ -110,14 +110,60 @@ struct ContentView: View {
         .background(CoffeeTheme.panel, in: RoundedRectangle(cornerRadius: 15))
     }
 
+    private func appendLog(_ message: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss.SSS"
+        logLines.append("[\(formatter.string(from: Date()))] \(message)")
+    }
+
     private func startSession() {
         sessionStarted = true
-        logLines.append(contentsOf: [
-            "",
-            "[OK] Local research session opened.",
-            "[INFO] Device and app metadata view is ready.",
-            "[SAFE] No exploit or privilege-escalation code was run.",
-            "[READY] Record observations in the project evidence notes."
-        ])
+        checksCompleted = false
+        appendLog("SESSION: local research session opened")
+        appendLog("DEVICE: \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)")
+        appendLog("SCOPE: app-owned Documents directory only")
+        runOwnedContainerCheck()
+        checksCompleted = true
+        appendLog("SUMMARY: safe local checks finished")
+        appendLog("LIMIT: no exploit, sandbox escape, reboot, or privilege escalation was attempted")
+    }
+
+    private func runOwnedContainerCheck() {
+        let fileManager = FileManager.default
+        guard let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            appendLog("[FAIL] Could not resolve this app's Documents directory")
+            return
+        }
+
+        let testDirectory = documentsURL.appendingPathComponent("BADSNOW_Evidence", isDirectory: true)
+        let markerURL = testDirectory.appendingPathComponent("sandbox-marker.txt")
+        let marker = "BADSNOW_QUERY_SANDBOX_TEST_V1"
+
+        do {
+            try fileManager.createDirectory(at: testDirectory, withIntermediateDirectories: true)
+            appendLog("[OK] Created test folder inside app-owned Documents")
+
+            try Data(marker.utf8).write(to: markerURL, options: .atomic)
+            appendLog("[OK] Wrote marker file inside app-owned container")
+
+            let readBack = try String(contentsOf: markerURL, encoding: .utf8)
+            guard readBack == marker else {
+                appendLog("[FAIL] Marker read-back did not match")
+                try? fileManager.removeItem(at: testDirectory)
+                return
+            }
+            appendLog("[PASS] Read-back matched exactly")
+
+            let attributes = try fileManager.attributesOfItem(atPath: markerURL.path)
+            let byteCount = attributes[.size] as? NSNumber ?? 0
+            appendLog("[INFO] Marker size: \(byteCount) bytes")
+
+            try fileManager.removeItem(at: testDirectory)
+            appendLog("[PASS] Test files cleaned up")
+            appendLog("[RESULT] App-owned container read/write test passed")
+        } catch {
+            appendLog("[FAIL] App-owned container test: \(error.localizedDescription)")
+            try? fileManager.removeItem(at: testDirectory)
+        }
     }
 }
