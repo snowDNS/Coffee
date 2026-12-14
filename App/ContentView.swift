@@ -122,7 +122,10 @@ struct ContentView: View {
         appendLog("SESSION: local research session opened")
         appendLog("DEVICE: \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)")
         let bundle = Bundle.main
-        appendLog("APP: \(bundle.bundleIdentifier ?? \"unknown\") v\(bundle.infoDictionary?[\"CFBundleShortVersionString\"] as? String ?? \"unknown\") (\(bundle.infoDictionary?[\"CFBundleVersion\"] as? String ?? \"unknown\"))")
+        let appIdentifier = bundle.bundleIdentifier ?? "unknown"
+        let appVersion = bundle.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+        let appBuild = bundle.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
+        appendLog("APP: \(appIdentifier) v\(appVersion) (\(appBuild))")
         appendLog("SCOPE: app-owned container metadata and Documents only")
         runOwnedContainerCheck()
         checksCompleted = true
