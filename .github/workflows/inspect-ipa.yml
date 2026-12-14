@@ -1,0 +1,75 @@
+name: Inspect BADSNOW_QUERY IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: macos-15
+    steps:
+      - name: Download release IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work/report
+          curl -fL --retry 3 \
+            "https://github.com/snowDNS/Coffee/releases/download/Test/BADSNOW_QUERY.ipa" \
+            -o work/BADSNOW_QUERY.ipa
+          shasum -a 256 work/BADSNOW_QUERY.ipa | tee work/report/sha256.txt
+          unzip -q work/BADSNOW_QUERY.ipa -d work/unpacked
+          APP_PATH="$(find work/unpacked/Payload -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$APP_PATH"
+          echo "$APP_PATH" > work/report/app-path.txt
+      - name: Inspect signature and entitlements
+        shell: bash
+        run: |
+          set +e
+          APP_PATH="$(cat work/report/app-path.txt)"
+          {
+            echo "## Code signature verification"
+            codesign --verify --deep --strict --verbose=2 "$APP_PATH" 2>&1
+            echo "codesign_exit=$?"
+            echo
+            echo "## Signature details"
+            codesign -dv --verbose=4 "$APP_PATH" 2>&1
+            echo
+            echo "## Signed entitlements"
+            codesign -d --entitlements :- "$APP_PATH" 2>&1
+          } | tee work/report/signature-and-entitlements.txt
+          PROFILE="$APP_PATH/embedded.mobileprovision"
+          if [ -f "$PROFILE" ]; then
+            security cms -D -i "$PROFILE" > work/profile.plist
+            python3 - <<'PY' | tee work/report/provisioning-summary.txt
+          import plistlib, datetime
+          p=plistlib.load(open("work/profile.plist","rb"))
+          e=p.get("Entitlements",{})
+          out={
+            "Name":p.get("Name"),
+            "UUID":p.get("UUID"),
+            "TeamIdentifier":p.get("TeamIdentifier",[]),
+            "ApplicationIdentifierPrefix":p.get("ApplicationIdentifierPrefix",[]),
+            "ExpirationDate":str(p.get("ExpirationDate")),
+            "CreationDate":str(p.get("CreationDate")),
+            "Platform":p.get("Platform",[]),
+            "ProvisionedDevicesCount":len(p.get("ProvisionedDevices",[])),
+            "ProvisionsAllDevices":p.get("ProvisionsAllDevices",False),
+            "get-task-allow":e.get("get-task-allow"),
+            "application-identifier":e.get("application-identifier"),
+            "com.apple.developer.team-identifier":e.get("com.apple.developer.team-identifier"),
+            "com.apple.security.application-groups":e.get("com.apple.security.application-groups",[]),
+            "keychain-access-groups":e.get("keychain-access-groups",[])
+          }
+          for k,v in out.items(): print(f"{k}: {v}")
+          PY
+          else
+            echo "No embedded.mobileprovision found." | tee work/report/provisioning-summary.txt
+          fi
+      - name: Upload inspection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: BADSNOW_QUERY-IPA-inspection
+          path: work/report/
+          if-no-files-found: error
