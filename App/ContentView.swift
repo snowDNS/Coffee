@@ -121,7 +121,9 @@ struct ContentView: View {
         checksCompleted = false
         appendLog("SESSION: local research session opened")
         appendLog("DEVICE: \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)")
-        appendLog("SCOPE: app-owned Documents directory only")
+        let bundle = Bundle.main
+        appendLog("APP: \(bundle.bundleIdentifier ?? \"unknown\") v\(bundle.infoDictionary?[\"CFBundleShortVersionString\"] as? String ?? \"unknown\") (\(bundle.infoDictionary?[\"CFBundleVersion\"] as? String ?? \"unknown\"))")
+        appendLog("SCOPE: app-owned container metadata and Documents only")
         runOwnedContainerCheck()
         checksCompleted = true
         appendLog("SUMMARY: safe local checks finished")
@@ -134,6 +136,21 @@ struct ContentView: View {
             appendLog("[FAIL] Could not resolve this app's Documents directory")
             return
         }
+
+        let homeURL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).standardizedFileURL
+        let libraryURL = fileManager.urls(for: .libraryDirectory, in: .userDomainMask).first?.standardizedFileURL
+        let temporaryURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).standardizedFileURL
+        func isInside(_ child: URL, _ parent: URL) -> Bool {
+            let childPath = child.standardizedFileURL.path
+            let parentPath = parent.standardizedFileURL.path.hasSuffix("/") ? parent.standardizedFileURL.path : parent.standardizedFileURL.path + "/"
+            return childPath == parent.standardizedFileURL.path || childPath.hasPrefix(parentPath)
+        }
+        appendLog("[INFO] App container root: path withheld")
+        appendLog("[CHECK] Documents belongs to app container: \(isInside(documentsURL, homeURL) ? "PASS" : "FAIL")")
+        if let libraryURL = libraryURL {
+            appendLog("[CHECK] Library belongs to app container: \(isInside(libraryURL, homeURL) ? "PASS" : "FAIL")")
+        }
+        appendLog("[CHECK] Temporary directory belongs to app container: \(isInside(temporaryURL, homeURL) ? "PASS" : "FAIL")")
 
         let testDirectory = documentsURL.appendingPathComponent("BADSNOW_Evidence", isDirectory: true)
         let markerURL = testDirectory.appendingPathComponent("sandbox-marker.txt")
@@ -157,6 +174,8 @@ struct ContentView: View {
             let attributes = try fileManager.attributesOfItem(atPath: markerURL.path)
             let byteCount = attributes[.size] as? NSNumber ?? 0
             appendLog("[INFO] Marker size: \(byteCount) bytes")
+            let protection = attributes[.protectionKey].map { String(describing: $0) } ?? "unavailable"
+            appendLog("[INFO] Marker file-protection attribute: \(protection)")
 
             try fileManager.removeItem(at: testDirectory)
             appendLog("[PASS] Test files cleaned up")
